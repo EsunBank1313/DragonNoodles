@@ -1436,12 +1436,12 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
     const avgOrderValue = totalOrdersCount > 0 ? Math.round(totalRevenue / totalOrdersCount) : 0;
     const avgDailyRevenue = activeDays.length > 0 ? Math.round(totalRevenue / activeDays.length) : 0;
 
-    // Item sales breakdown (規格化分拆麵線大小碗，並拆解套餐內含肉包)
+    // Item sales breakdown (規格化分拆麵線大小碗，並將單點肉包、套餐升級大肉包、量販包統一合併為「肉包」以顆數統計)
     const itemSalesMap = {};
     filteredOrders.forEach(o => {
       const orderItems = Array.isArray(o.items) ? o.items : [];
       orderItems.forEach(item => {
-        const name = getItemDisplayNameWithSize(item);
+        let name = getItemDisplayNameWithSize(item);
         const qty = Number(item.quantity) || 1;
         const price = Number(item.price) || (item.totalPrice ? Number(item.totalPrice) / qty : 0);
         const itemTotal = Number(item.totalPrice) || (price * qty);
@@ -1451,21 +1451,40 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
         const upgradeStr = JSON.stringify(item.upgradeCombo || '') + ' ' + specs.join(' ');
         const rawName = String(item.name || '').trim();
 
-        // 拆解套餐內含之肉包 (Combo Upgrade Meat Buns)
+        // 1. 若為單點肉包或量販包（不含麵線主餐），一律歸戶為「肉包」並換算為實際顆數
+        const isStandaloneBun = (rawName.includes('肉包') || rawName.includes('包子')) && !rawName.includes('麵線') && !rawName.includes('+');
+        if (isStandaloneBun) {
+          const isBulkPack = rawName.includes('量販') || rawName.includes('10顆') || rawName.includes('10入');
+          const bunPieces = isBulkPack ? (qty * 10) : ((rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('兩顆')) ? qty * 2 : qty);
+          const bunLabel = '肉包';
+          if (!itemSalesMap[bunLabel]) {
+            itemSalesMap[bunLabel] = { name: bunLabel, qty: 0, revenue: 0, cost: 0 };
+          }
+          itemSalesMap[bunLabel].qty += bunPieces;
+          itemSalesMap[bunLabel].revenue += itemTotal;
+          itemSalesMap[bunLabel].cost += (15 * bunPieces);
+          return;
+        }
+
+        // 2. 拆解套餐內含之肉包（門市套餐升級或外送含肉包組合），統一併入「肉包」
         let comboBunQty = 0;
         let comboBunPrice = 0;
         let comboBunCost = 0;
-        let comboBunLabel = '';
+        const comboBunLabel = '肉包';
 
         if (!rawName.includes('肉包') && !rawName.includes('包子')) {
           if (upgradeStr.includes('肉包') || upgradeStr.includes('包子')) {
             const bunMultiplier = (upgradeStr.includes('2顆') || upgradeStr.includes('(2顆)') || upgradeStr.includes('2入') || upgradeStr.includes('兩顆') || upgradeStr.includes('大肉包 2顆') || upgradeStr.includes('大肉包(2顆)')) ? 2 : 1;
             comboBunQty = qty * bunMultiplier;
-            comboBunLabel = '招牌大肉包 (套餐升級)';
             const upgradePrice = Number(item.upgradeCombo?.price) || (bunMultiplier === 2 ? 35 : 20);
             comboBunPrice = upgradePrice * qty;
             comboBunCost = 15 * comboBunQty;
           }
+        } else if (rawName.includes('+') && (rawName.includes('肉包') || rawName.includes('包子'))) {
+          const bunMultiplier = (rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('(2顆)')) ? 2 : 1;
+          comboBunQty = qty * bunMultiplier;
+          comboBunPrice = 25 * comboBunQty;
+          comboBunCost = 15 * comboBunQty;
         }
 
         if (comboBunQty > 0) {
@@ -1565,13 +1584,40 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
         }
 
         if (isDeliv) {
-          if (!deliveryItemSalesMap[name]) {
-            deliveryItemSalesMap[name] = { name, qty: 0, uberQty: 0, pandaQty: 0, revenue: 0 };
+          const rawName = String(item.name || '').trim();
+          const isStandaloneBun = (rawName.includes('肉包') || rawName.includes('包子')) && !rawName.includes('麵線') && !rawName.includes('+');
+          if (isStandaloneBun) {
+            const isBulkPack = rawName.includes('量販') || rawName.includes('10顆') || rawName.includes('10入');
+            const bunPieces = isBulkPack ? (qty * 10) : ((rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('兩顆')) ? qty * 2 : qty);
+            const bunLabel = '肉包';
+            if (!deliveryItemSalesMap[bunLabel]) {
+              deliveryItemSalesMap[bunLabel] = { name: bunLabel, qty: 0, uberQty: 0, pandaQty: 0, revenue: 0 };
+            }
+            deliveryItemSalesMap[bunLabel].qty += bunPieces;
+            if (isU) deliveryItemSalesMap[bunLabel].uberQty += bunPieces;
+            if (isP) deliveryItemSalesMap[bunLabel].pandaQty += bunPieces;
+            deliveryItemSalesMap[bunLabel].revenue += (Number(item.totalPrice) || 0);
+          } else {
+            if (!deliveryItemSalesMap[name]) {
+              deliveryItemSalesMap[name] = { name, qty: 0, uberQty: 0, pandaQty: 0, revenue: 0 };
+            }
+            deliveryItemSalesMap[name].qty += qty;
+            if (isU) deliveryItemSalesMap[name].uberQty += qty;
+            if (isP) deliveryItemSalesMap[name].pandaQty += qty;
+            deliveryItemSalesMap[name].revenue += (Number(item.totalPrice) || 0);
+
+            if (rawName.includes('+') && (rawName.includes('肉包') || rawName.includes('包子'))) {
+              const bunMultiplier = (rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('(2顆)')) ? 2 : 1;
+              const bunPieces = qty * bunMultiplier;
+              const bunLabel = '肉包';
+              if (!deliveryItemSalesMap[bunLabel]) {
+                deliveryItemSalesMap[bunLabel] = { name: bunLabel, qty: 0, uberQty: 0, pandaQty: 0, revenue: 0 };
+              }
+              deliveryItemSalesMap[bunLabel].qty += bunPieces;
+              if (isU) deliveryItemSalesMap[bunLabel].uberQty += bunPieces;
+              if (isP) deliveryItemSalesMap[bunLabel].pandaQty += bunPieces;
+            }
           }
-          deliveryItemSalesMap[name].qty += qty;
-          if (isU) deliveryItemSalesMap[name].uberQty += qty;
-          if (isP) deliveryItemSalesMap[name].pandaQty += qty;
-          deliveryItemSalesMap[name].revenue += (Number(item.totalPrice) || 0);
         }
       });
     });
@@ -1732,7 +1778,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
     const dayCount = activeDays.length || 1;
     const hourlyAvgs = hourlyCounts.map(count => count / dayCount);
 
-    // Item & Mee-Sua Sales Analysis calculation (分拆麵線大小碗，並拆解套餐內含肉包)
+    // Item & Mee-Sua Sales Analysis calculation (分拆麵線大小碗，並將單點肉包、套餐升級大肉包、量販包統一合併為「肉包」以顆數統計)
     const itemSalesMap = {};
     let totalItemsQty = 0;
     let totalItemsRevenue = 0;
@@ -1751,21 +1797,49 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
         const upgradeStr = JSON.stringify(item.upgradeCombo || '') + ' ' + specs.join(' ');
         const rawName = String(item.name || '').trim();
 
-        // 拆解套餐內含之肉包 (Combo Upgrade Meat Buns)
+        // 1. 若為單點肉包或量販包（不含麵線主餐），一律歸戶為「肉包」並換算為實際顆數
+        const isStandaloneBun = (rawName.includes('肉包') || rawName.includes('包子')) && !rawName.includes('麵線') && !rawName.includes('+');
+        if (isStandaloneBun) {
+          const isBulkPack = rawName.includes('量販') || rawName.includes('10顆') || rawName.includes('10入');
+          const bunPieces = isBulkPack ? (qty * 10) : ((rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('兩顆')) ? qty * 2 : qty);
+          const bunLabel = '肉包';
+          if (!itemSalesMap[bunLabel]) {
+            itemSalesMap[bunLabel] = {
+              name: bunLabel,
+              qty: 0,
+              revenue: 0,
+              cost: 0,
+              isMeeSua: false
+            };
+          }
+          itemSalesMap[bunLabel].qty += bunPieces;
+          itemSalesMap[bunLabel].revenue += itemTotal;
+          itemSalesMap[bunLabel].cost += (15 * bunPieces);
+          totalItemsQty += bunPieces;
+          totalItemsRevenue += itemTotal;
+          totalItemsCost += (15 * bunPieces);
+          return;
+        }
+
+        // 2. 拆解套餐內含之肉包（門市套餐升級或外送含肉包組合），統一併入「肉包」
         let comboBunQty = 0;
         let comboBunPrice = 0;
         let comboBunCost = 0;
-        let comboBunLabel = '';
+        const comboBunLabel = '肉包';
 
         if (!rawName.includes('肉包') && !rawName.includes('包子')) {
           if (upgradeStr.includes('肉包') || upgradeStr.includes('包子')) {
             const bunMultiplier = (upgradeStr.includes('2顆') || upgradeStr.includes('(2顆)') || upgradeStr.includes('2入') || upgradeStr.includes('兩顆') || upgradeStr.includes('大肉包 2顆') || upgradeStr.includes('大肉包(2顆)')) ? 2 : 1;
             comboBunQty = qty * bunMultiplier;
-            comboBunLabel = '招牌大肉包 (套餐升級)';
             const upgradePrice = Number(item.upgradeCombo?.price) || (bunMultiplier === 2 ? 35 : 20);
             comboBunPrice = upgradePrice * qty;
             comboBunCost = 15 * comboBunQty;
           }
+        } else if (rawName.includes('+') && (rawName.includes('肉包') || rawName.includes('包子'))) {
+          const bunMultiplier = (rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('(2顆)')) ? 2 : 1;
+          comboBunQty = qty * bunMultiplier;
+          comboBunPrice = 25 * comboBunQty;
+          comboBunCost = 15 * comboBunQty;
         }
 
         if (comboBunQty > 0) {
@@ -1810,7 +1884,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
           itemSalesMap[name].revenue += itemTotal;
           itemSalesMap[name].cost += itemCost;
         }
-        totalItemsQty += qty;
+        totalItemsQty += qty + comboBunQty;
         totalItemsRevenue += itemTotal;
         totalItemsCost += itemCost;
       });
@@ -1890,13 +1964,40 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
         }
 
         if (isDeliv) {
-          if (!deliveryItemSalesMap[name]) {
-            deliveryItemSalesMap[name] = { name, qty: 0, uberQty: 0, pandaQty: 0, revenue: 0 };
+          const rawName = String(item.name || '').trim();
+          const isStandaloneBun = (rawName.includes('肉包') || rawName.includes('包子')) && !rawName.includes('麵線') && !rawName.includes('+');
+          if (isStandaloneBun) {
+            const isBulkPack = rawName.includes('量販') || rawName.includes('10顆') || rawName.includes('10入');
+            const bunPieces = isBulkPack ? (qty * 10) : ((rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('兩顆')) ? qty * 2 : qty);
+            const bunLabel = '肉包';
+            if (!deliveryItemSalesMap[bunLabel]) {
+              deliveryItemSalesMap[bunLabel] = { name: bunLabel, qty: 0, uberQty: 0, pandaQty: 0, revenue: 0 };
+            }
+            deliveryItemSalesMap[bunLabel].qty += bunPieces;
+            if (isU) deliveryItemSalesMap[bunLabel].uberQty += bunPieces;
+            if (isP) deliveryItemSalesMap[bunLabel].pandaQty += bunPieces;
+            deliveryItemSalesMap[bunLabel].revenue += (Number(item.totalPrice) || 0);
+          } else {
+            if (!deliveryItemSalesMap[name]) {
+              deliveryItemSalesMap[name] = { name, qty: 0, uberQty: 0, pandaQty: 0, revenue: 0 };
+            }
+            deliveryItemSalesMap[name].qty += qty;
+            if (isU) deliveryItemSalesMap[name].uberQty += qty;
+            if (isP) deliveryItemSalesMap[name].pandaQty += qty;
+            deliveryItemSalesMap[name].revenue += (Number(item.totalPrice) || 0);
+
+            if (rawName.includes('+') && (rawName.includes('肉包') || rawName.includes('包子'))) {
+              const bunMultiplier = (rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('(2顆)')) ? 2 : 1;
+              const bunPieces = qty * bunMultiplier;
+              const bunLabel = '肉包';
+              if (!deliveryItemSalesMap[bunLabel]) {
+                deliveryItemSalesMap[bunLabel] = { name: bunLabel, qty: 0, uberQty: 0, pandaQty: 0, revenue: 0 };
+              }
+              deliveryItemSalesMap[bunLabel].qty += bunPieces;
+              if (isU) deliveryItemSalesMap[bunLabel].uberQty += bunPieces;
+              if (isP) deliveryItemSalesMap[bunLabel].pandaQty += bunPieces;
+            }
           }
-          deliveryItemSalesMap[name].qty += qty;
-          if (isU) deliveryItemSalesMap[name].uberQty += qty;
-          if (isP) deliveryItemSalesMap[name].pandaQty += qty;
-          deliveryItemSalesMap[name].revenue += (Number(item.totalPrice) || 0);
         }
       });
     });
@@ -5011,21 +5112,29 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
       oItems.forEach(item => {
         const displayName = getItemDisplayNameWithSize(item);
         const q = Number(item.quantity) || 1;
-        itemCounts[displayName] = (itemCounts[displayName] || 0) + q;
-
-        // 🔄 統計套餐中包含之肉包 (Meat Buns in Combos)
         const specs = Array.isArray(item.specs) ? item.specs : (typeof item.specs === 'string' ? [item.specs] : []);
         const upgradeStr = JSON.stringify(item.upgradeCombo || '') + ' ' + specs.join(' ');
         const rawName = String(item.name || '').trim();
 
+        // 🔄 統一所有肉包（單點肉包、量販包10顆、套餐升級大肉包、外送套餐肉包）合併為「肉包」以顆數統計
+        const isStandaloneBun = (rawName.includes('肉包') || rawName.includes('包子')) && !rawName.includes('麵線') && !rawName.includes('+');
+        if (isStandaloneBun) {
+          const isBulkPack = rawName.includes('量販') || rawName.includes('10顆') || rawName.includes('10入');
+          const bunPieces = isBulkPack ? (q * 10) : ((rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('兩顆')) ? q * 2 : q);
+          itemCounts['肉包'] = (itemCounts['肉包'] || 0) + bunPieces;
+          return;
+        }
+
+        itemCounts[displayName] = (itemCounts[displayName] || 0) + q;
+
         if (!rawName.includes('肉包') && !rawName.includes('包子')) {
           if (upgradeStr.includes('肉包') || upgradeStr.includes('包子')) {
             const bunMultiplier = (upgradeStr.includes('2顆') || upgradeStr.includes('(2顆)') || upgradeStr.includes('2入') || upgradeStr.includes('兩顆') || upgradeStr.includes('大肉包 2顆') || upgradeStr.includes('大肉包(2顆)')) ? 2 : 1;
-            itemCounts['招牌大肉包 (套餐升級)'] = (itemCounts['招牌大肉包 (套餐升級)'] || 0) + (q * bunMultiplier);
+            itemCounts['肉包'] = (itemCounts['肉包'] || 0) + (q * bunMultiplier);
           }
         } else if (rawName.includes('+') && (rawName.includes('肉包') || rawName.includes('包子'))) {
           const bunMultiplier = (rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('(2顆)')) ? 2 : 1;
-          itemCounts['招牌大肉包 (外送套餐組合)'] = (itemCounts['招牌大肉包 (外送套餐組合)'] || 0) + (q * bunMultiplier);
+          itemCounts['肉包'] = (itemCounts['肉包'] || 0) + (q * bunMultiplier);
         }
 
         if (displayName.includes('麵線') || displayName.includes('羹')) {
@@ -8409,18 +8518,36 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
 
                       itemsArr.forEach(it => {
                         const displayName = getItemDisplayNameWithSize(it);
+                        const rawName = String(it.name || '').trim();
                         const isBig = displayName.includes('(大碗)');
                         const isSmall = displayName.includes('(小碗)');
                         const qty = Number(it.quantity) || 1;
+                        const isStandaloneBun = (rawName.includes('肉包') || rawName.includes('包子')) && !rawName.includes('麵線') && !rawName.includes('+');
+                        const isBulkPack = rawName.includes('量販') || rawName.includes('10顆') || rawName.includes('10入');
+                        const bunPieces = isStandaloneBun
+                          ? (isBulkPack ? (qty * 10) : ((rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('兩顆')) ? qty * 2 : qty))
+                          : ((rawName.includes('+') && (rawName.includes('肉包') || rawName.includes('包子')))
+                              ? qty * ((rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('(2顆)')) ? 2 : 1)
+                              : 0);
 
                         if (isUber) {
                           if (isBig) uberBig += qty;
                           if (isSmall) uberSmall += qty;
-                          deliveryItemCounts[displayName] = (deliveryItemCounts[displayName] || 0) + qty;
+                          if (isStandaloneBun) {
+                            deliveryItemCounts['肉包'] = (deliveryItemCounts['肉包'] || 0) + bunPieces;
+                          } else {
+                            deliveryItemCounts[displayName] = (deliveryItemCounts[displayName] || 0) + qty;
+                            if (bunPieces > 0) deliveryItemCounts['肉包'] = (deliveryItemCounts['肉包'] || 0) + bunPieces;
+                          }
                         } else if (isPanda) {
                           if (isBig) pandaBig += qty;
                           if (isSmall) pandaSmall += qty;
-                          deliveryItemCounts[displayName] = (deliveryItemCounts[displayName] || 0) + qty;
+                          if (isStandaloneBun) {
+                            deliveryItemCounts['肉包'] = (deliveryItemCounts['肉包'] || 0) + bunPieces;
+                          } else {
+                            deliveryItemCounts[displayName] = (deliveryItemCounts[displayName] || 0) + qty;
+                            if (bunPieces > 0) deliveryItemCounts['肉包'] = (deliveryItemCounts['肉包'] || 0) + bunPieces;
+                          }
                         } else {
                           if (isBig) storeBig += qty;
                           if (isSmall) storeSmall += qty;
