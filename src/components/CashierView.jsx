@@ -831,21 +831,29 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
     todayOrders.forEach(o => {
       (o.items || []).forEach(item => {
         const q = Number(item.quantity) || 1;
-        itemCounts[item.name] = (itemCounts[item.name] || 0) + q;
-
-        // 🔄 統計套餐中之肉包 (Meat Buns in Combos)
         const specs = Array.isArray(item.specs) ? item.specs : (typeof item.specs === 'string' ? [item.specs] : []);
         const upgradeStr = JSON.stringify(item.upgradeCombo || '') + ' ' + specs.join(' ');
         const rawName = String(item.name || '').trim();
 
+        // 🔄 統一所有肉包（單點肉包、量販包10顆、套餐升級大肉包、外送套餐肉包）合併為「肉包」以顆數統計
+        const isStandaloneBun = (rawName.includes('肉包') || rawName.includes('包子')) && !rawName.includes('麵線') && !rawName.includes('+');
+        if (isStandaloneBun) {
+          const isBulkPack = rawName.includes('量販') || rawName.includes('10顆') || rawName.includes('10入');
+          const bunPieces = isBulkPack ? (q * 10) : ((rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('兩顆')) ? q * 2 : q);
+          itemCounts['肉包'] = (itemCounts['肉包'] || 0) + bunPieces;
+          return;
+        }
+
+        itemCounts[item.name] = (itemCounts[item.name] || 0) + q;
+
         if (!rawName.includes('肉包') && !rawName.includes('包子')) {
           if (upgradeStr.includes('肉包') || upgradeStr.includes('包子')) {
             const bunMultiplier = (upgradeStr.includes('2顆') || upgradeStr.includes('(2顆)') || upgradeStr.includes('2入') || upgradeStr.includes('兩顆') || upgradeStr.includes('大肉包 2顆') || upgradeStr.includes('大肉包(2顆)')) ? 2 : 1;
-            itemCounts['招牌大肉包 (套餐升級)'] = (itemCounts['招牌大肉包 (套餐升級)'] || 0) + (q * bunMultiplier);
+            itemCounts['肉包'] = (itemCounts['肉包'] || 0) + (q * bunMultiplier);
           }
         } else if (rawName.includes('+') && (rawName.includes('肉包') || rawName.includes('包子'))) {
           const bunMultiplier = (rawName.includes('2顆') || rawName.includes('2入') || rawName.includes('(2顆)')) ? 2 : 1;
-          itemCounts['招牌大肉包 (外送套餐組合)'] = (itemCounts['招牌大肉包 (外送套餐組合)'] || 0) + (q * bunMultiplier);
+          itemCounts['肉包'] = (itemCounts['肉包'] || 0) + (q * bunMultiplier);
         }
       });
     });
