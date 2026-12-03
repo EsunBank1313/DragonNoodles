@@ -1259,14 +1259,35 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
   // Form states for adding fixed costs
   const [fcName, setFcName] = useState('');
   const [fcCost, setFcCost] = useState('');
+  const [fcStart, setFcStart] = useState('');
   const [fcExpiry, setFcExpiry] = useState('');
+
+  // Helpers for fixed cost effective date range (startDate ~ expiryDate)
+  const parseFixedCostStartDate = (fc) => {
+    if (!fc) return '';
+    if (fc.start_date) return String(fc.start_date).slice(0, 10);
+    if (fc.startDate) return String(fc.startDate).slice(0, 10);
+    const freq = String(fc.frequency || '');
+    const m = freq.match(/start:(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : '';
+  };
+
+  const isFixedCostActiveInMonth = (fc, targetYM) => {
+    if (!fc || !targetYM) return false;
+    const startYM = fc.startDate ? String(fc.startDate).slice(0, 7) : '';
+    const expiryYM = fc.expiryDate ? String(fc.expiryDate).slice(0, 7) : '';
+    if (startYM && targetYM < startYM) return false;
+    if (expiryYM && targetYM > expiryYM) return false;
+    return true;
+  };
 
   // Fixed Cost Edit Handlers
   const handleEditFixedCostClick = (fc) => {
     setEditingFixedCostId(fc.id);
     setFcName(fc.name);
     setFcCost(String(fc.cost));
-    setFcExpiry(fc.expiryDate);
+    setFcStart(fc.startDate || '');
+    setFcExpiry(fc.expiryDate || '');
     
     // Scroll to form
     const formEl = document.getElementById('fixed-cost-form');
@@ -1279,6 +1300,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
     setEditingFixedCostId(null);
     setFcName('');
     setFcCost('');
+    setFcStart('');
     setFcExpiry('');
   };
 
@@ -1417,7 +1439,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
 
     const uniqueMonths = Array.from(new Set(targetReports.map(r => r.month.slice(0, 7))));
     uniqueMonths.forEach(m => {
-      const activeFixed = fixedCosts.filter(fc => fc.expiryDate.slice(0, 7) >= m);
+      const activeFixed = fixedCosts.filter(fc => isFixedCostActiveInMonth(fc, m));
       totalFixed += activeFixed.reduce((sum, fc) => sum + fc.cost, 0);
     });
 
@@ -1744,7 +1766,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
 
     const uniqueMonths = Array.from(new Set(targetReports.map(r => r.month.slice(0, 7))));
     uniqueMonths.forEach(m => {
-      const activeFixed = fixedCosts.filter(fc => fc.expiryDate.slice(0, 7) >= m);
+      const activeFixed = fixedCosts.filter(fc => isFixedCostActiveInMonth(fc, m));
       totalFixed += activeFixed.reduce((sum, fc) => sum + fc.cost, 0);
     });
 
@@ -3093,6 +3115,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
           id: String(fc.id),
           name: stripNameForStore(fc.name, storeCode),
           cost: Number(fc.cost),
+          startDate: parseFixedCostStartDate(fc),
           expiryDate: fc.expiry_date
         }));
         setFixedCosts(mapped);
@@ -4455,8 +4478,13 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
   const handleAddFixedCost = async (e) => {
     e.preventDefault();
     if (!fcName.trim() || !fcCost || !fcExpiry) return;
+    if (fcStart && fcExpiry && fcStart > fcExpiry) {
+      alert("開始生效日不能晚於有效到期期限！");
+      return;
+    }
 
     const costNum = Number(fcCost);
+    const encodedFreq = fcStart ? `monthly|start:${fcStart}` : 'monthly';
 
     if (editingFixedCostId) {
       if (isFixedCostsOnCloud) {
@@ -4464,6 +4492,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
           const { error } = await supabase.from('fixed_costs').update({
             name: prefixNameForStore(fcName.trim(), storeCode),
             cost: costNum,
+            frequency: encodedFreq,
             expiry_date: fcExpiry
           }).eq('id', editingFixedCostId);
           if (error) throw error;
@@ -4477,6 +4506,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
           ...fc,
           name: fcName.trim(),
           cost: costNum,
+          startDate: fcStart || '',
           expiryDate: fcExpiry
         } : fc);
         setFixedCosts(updated);
@@ -4490,6 +4520,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
           const { error } = await supabase.from('fixed_costs').insert([{
             name: prefixNameForStore(fcName.trim(), storeCode),
             cost: costNum,
+            frequency: encodedFreq,
             expiry_date: fcExpiry
           }]);
           if (error) throw error;
@@ -4503,6 +4534,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
           id: `FC-${Date.now()}`,
           name: fcName.trim(),
           cost: costNum,
+          startDate: fcStart || '',
           expiryDate: fcExpiry
         };
         const updated = [newFC, ...fixedCosts];
@@ -4514,6 +4546,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
 
     setFcName('');
     setFcCost('');
+    setFcStart('');
     setFcExpiry('');
   };
 
@@ -5257,10 +5290,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
 
   // 4. Memoized Active Fixed Costs
   const { activeFixedCostsForMonth, totalFixedCostsForMonth, dailyFixedCostShare } = useMemo(() => {
-    const active = fixedCosts.filter(fc => {
-      if (!fc.expiryDate) return true;
-      return fc.expiryDate.slice(0, 7) >= selectedYearMonth;
-    });
+    const active = fixedCosts.filter(fc => isFixedCostActiveInMonth(fc, selectedYearMonth));
     const total = active.reduce((sum, fc) => sum + (Number(fc.cost) || 0), 0);
     return {
       activeFixedCostsForMonth: active,
@@ -5311,7 +5341,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
       const dayExpenses = expensesByDate[day] || 0;
 
       const month = day.slice(0, 7);
-      const activeFixed = fixedCosts.filter(fc => fc.expiryDate.slice(0, 7) >= month);
+      const activeFixed = fixedCosts.filter(fc => isFixedCostActiveInMonth(fc, month));
       const totalFixed = activeFixed.reduce((sum, fc) => sum + fc.cost, 0);
       const fixedShare = Math.round(totalFixed / 30);
 
@@ -7224,6 +7254,17 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
                   </div>
 
                   <div style={{ flex: '1 1 150px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 'bold' }}>開始生效日 (選填)</label>
+                    <input 
+                      type="date" 
+                      value={fcStart}
+                      onChange={(e) => setFcStart(e.target.value)}
+                      title="留空代表不限開始日（歷史月份皆計入）；填寫後僅自該月份起計入"
+                      style={{ padding: '5px 10px', fontSize: '0.8rem', borderRadius: '4px', border: '1px solid var(--border)', color: 'var(--text-main)', backgroundColor: 'var(--bg-card)', height: '33px' }}
+                    />
+                  </div>
+
+                  <div style={{ flex: '1 1 150px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <label style={{ fontSize: '0.75rem', fontWeight: 'bold' }}>有效到期期限</label>
                     <input 
                       type="date" 
@@ -7258,6 +7299,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
                         <th style={{ padding: '10px 12px' }}>項目</th>
                         <th style={{ padding: '10px 12px' }}>每月固定支出</th>
                         <th style={{ padding: '10px 12px' }}>折合每日攤銷 (30天)</th>
+                        <th style={{ padding: '10px 12px' }}>開始生效日</th>
                         <th style={{ padding: '10px 12px' }}>有效期限截止日</th>
                         <th style={{ padding: '10px 12px' }}>狀態</th>
                         <th style={{ padding: '10px 12px', textAlign: 'center' }}>操作</th>
@@ -7266,17 +7308,21 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
                     <tbody>
                       {fixedCosts.length === 0 ? (
                         <tr>
-                          <td colSpan="6" style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>目前無登錄的固定成本項目</td>
+                          <td colSpan="7" style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>目前無登錄的固定成本項目</td>
                         </tr>
                       ) : (
                         fixedCosts.map(fc => {
+                          const startYM = fc.startDate ? fc.startDate.slice(0, 7) : '';
                           const expiryYM = fc.expiryDate ? fc.expiryDate.slice(0, 7) : '';
-                          const isExpired = expiryYM ? expiryYM < selectedYearMonth : false;
+                          const isNotStarted = startYM ? selectedYearMonth < startYM : false;
+                          const isExpired = expiryYM ? selectedYearMonth > expiryYM : false;
+                          const isInactive = isNotStarted || isExpired;
                           return (
-                            <tr key={fc.id} style={{ borderBottom: '1px solid var(--border)', opacity: isExpired ? 0.5 : 1 }}>
+                            <tr key={fc.id} style={{ borderBottom: '1px solid var(--border)', opacity: isInactive ? 0.55 : 1 }}>
                               <td style={{ padding: '10px 12px', fontWeight: 'bold' }}>{fc.name}</td>
                               <td style={{ padding: '10px 12px', fontWeight: 'bold', color: '#ef4444' }}>NT$ {fc.cost}</td>
                               <td style={{ padding: '10px 12px', color: 'var(--text-muted)' }}>NT$ {Math.round((Number(fc.cost) || 0) / 30)} / 天</td>
+                              <td style={{ padding: '10px 12px', color: fc.startDate ? 'var(--text-main)' : 'var(--text-muted)' }}>{fc.startDate || '不限 (歷史起)'}</td>
                               <td style={{ padding: '10px 12px' }}>{fc.expiryDate || '無'}</td>
                               <td style={{ padding: '10px 12px' }}>
                                 <span style={{
@@ -7284,10 +7330,14 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
                                   borderRadius: '12px',
                                   fontSize: '0.7rem',
                                   fontWeight: '600',
-                                  backgroundColor: isExpired ? 'rgba(239,68,68,0.1)' : 'rgba(34,197,94,0.1)',
-                                  color: isExpired ? '#ef4444' : '#16a34a'
+                                  backgroundColor: isNotStarted
+                                    ? 'rgba(59,130,246,0.12)'
+                                    : (isExpired ? 'rgba(239,68,68,0.1)' : 'rgba(34,197,94,0.1)'),
+                                  color: isNotStarted
+                                    ? '#2563eb'
+                                    : (isExpired ? '#ef4444' : '#16a34a')
                                 }}>
-                                  {isExpired ? '已過期 (不計入)' : '生效中'}
+                                  {isNotStarted ? '尚未生效 (不計入)' : (isExpired ? '已過期 (不計入)' : '生效中')}
                                 </span>
                               </td>
                               <td style={{ padding: '10px 12px', textAlign: 'center', display: 'flex', gap: '6px', justifyContent: 'center' }}>
@@ -7385,12 +7435,12 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
               let totalPeriodFixed = 0;
               if (uniqueReportMonths.length > 0) {
                 uniqueReportMonths.forEach(m => {
-                  const activeFixed = fixedCosts.filter(fc => !fc.expiryDate || fc.expiryDate.slice(0, 7) >= m);
+                  const activeFixed = fixedCosts.filter(fc => isFixedCostActiveInMonth(fc, m));
                   totalPeriodFixed += activeFixed.reduce((sum, fc) => sum + (Number(fc.cost) || 0), 0);
                 });
               } else {
                 const currentYM = selectedYearMonth;
-                const activeFixed = fixedCosts.filter(fc => !fc.expiryDate || fc.expiryDate.slice(0, 7) >= currentYM);
+                const activeFixed = fixedCosts.filter(fc => isFixedCostActiveInMonth(fc, currentYM));
                 totalPeriodFixed = activeFixed.reduce((sum, fc) => sum + (Number(fc.cost) || 0), 0);
               }
 
