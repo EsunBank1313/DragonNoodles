@@ -145,13 +145,14 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
     let cachedSessionRowId = null;
     const checkAndSendHeartbeat = async () => {
       if (isKickedOutRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const { data } = await supabase.from('menu_items').select('id, description').eq('name', sessionKey);
         if (data && data.length > 0) {
           cachedSessionRowId = data[0].id;
           if (data[0].description) {
             const cloudSession = JSON.parse(data[0].description);
-            if (cloudSession && cloudSession.sessionId && cloudSession.sessionId !== sessionId && (Date.now() - Number(cloudSession.lastActive || 0) <= 90000)) {
+            if (cloudSession && cloudSession.sessionId && cloudSession.sessionId !== sessionId && (Date.now() - Number(cloudSession.lastActive || 0) <= 360000)) {
               handleDeviceKickout(cloudSession.user);
               return;
             }
@@ -171,7 +172,8 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
     };
 
     checkAndSendHeartbeat();
-    const interval = setInterval(checkAndSendHeartbeat, 45000);
+    // 降低心跳頻率至每 3 分鐘一次，避免頻繁寫入 menu_items 浪費 Supabase 免費額度
+    const interval = setInterval(checkAndSendHeartbeat, 180000);
 
     const channel = supabase.channel(`pos-active-session-${storeCode}-${Date.now()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items', filter: `name=eq.${sessionKey}` }, (payload) => {
@@ -361,7 +363,7 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
           }
 
           const openStatusKey = prefixNameForStore('SYSTEM_SETTING_STORE_OPEN_STATUS', storeCode);
-          supabase.from('menu_items').select('*').eq('name', openStatusKey).then(({ data: exist }) => {
+          supabase.from('menu_items').select('id, description').eq('name', openStatusKey).then(({ data: exist }) => {
             if (exist && exist.length > 0) {
               supabase.from('menu_items').update({ description: JSON.stringify(newStatus) }).eq('name', openStatusKey).then(() => {});
             } else {
@@ -1623,10 +1625,45 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
     }
   };
 
-  // 📡 Realtime 雲端推播監聽 (支援斷線重連、視窗切換即時喚醒)
+  // 📡 Realtime 雲端推播監聽 (單筆增量更新，嚴禁於推播內重抓全表，支援斷線重連與節流喚醒)
+  const lastFetchOrdersAtRef = useRef(0);
+  const throttledFetchOrders = () => {
+    const now = Date.now();
+    if (now - lastFetchOrdersAtRef.current < 30000) return;
+    lastFetchOrdersAtRef.current = now;
+    fetchOrders();
+  };
+
   useEffect(() => {
     let ordersChannel = null;
     let reconnectTimer = null;
+
+    const sortCashierOrders = (list) => {
+      const getSerialNum = (order) => {
+        const s = String(order.serialNum || order.order_number || order.id || '');
+        const m = s.match(/\d+/);
+        return m ? parseInt(m[0], 10) : 999999;
+      };
+      const getTypePriority = (order) => {
+        const isUber = order.type === 'uber' || order.type === 'ubereats' || String(order.serialNum || order.order_number || '').startsWith('U-');
+        const isPanda = order.type === 'foodpanda' || order.type === 'panda' || String(order.serialNum || order.order_number || '').startsWith('P-');
+        if (isUber || isPanda) return 3;
+        const isTakeout = order.type === 'takeout' || order.type === '外帶' || order.type === '自取';
+        return isTakeout ? 1 : 2;
+      };
+      return [...list].sort((a, b) => {
+        const isPendingA = (a.status === 'received');
+        const isPendingB = (b.status === 'received');
+        if (isPendingA !== isPendingB) return isPendingA ? -1 : 1;
+        const numA = getSerialNum(a);
+        const numB = getSerialNum(b);
+        if (numA !== numB) return numA - numB;
+        const typeA = getTypePriority(a);
+        const typeB = getTypePriority(b);
+        if (typeA !== typeB) return typeA - typeB;
+        return (b.timestamp || 0) - (a.timestamp || 0);
+      });
+    };
 
     const setupRealtimeChannel = () => {
       if (ordersChannel) {
@@ -1635,37 +1672,70 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
       const channelId = `pos_realtime_${storeCode}_${Date.now()}`;
       ordersChannel = supabase.channel(channelId)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, (payload) => {
-          fetchOrders();
+          const todayStr = getTodayLocalDate();
+          if (payload.eventType === 'DELETE' && payload.old?.id) {
+            setOrders(prev => prev.filter(o => String(o.id) !== String(payload.old.id)));
+            return;
+          }
+          const rawRow = payload.new;
+          if (!rawRow) return;
+          const storeMatched = filterOrdersByStore([rawRow], storeCode);
+          if (storeMatched.length === 0) return;
+
+          const orderDate = rawRow.created_at
+            ? new Date(rawRow.created_at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
+            : todayStr;
+          let itemsData = rawRow.items;
+          if (typeof itemsData === 'string') {
+            try { itemsData = JSON.parse(itemsData); } catch (e) { itemsData = {}; }
+          }
+
+          if (orderDate !== todayStr || itemsData?.customerName === 'SYSTEM_STORE_CLOSE' || rawRow.status === 'deleted') {
+            setOrders(prev => prev.filter(o => String(o.id) !== String(rawRow.id)));
+            return;
+          }
+
+          const formatted = formatSupabaseOrder(rawRow);
+          if (!formatted) return;
+
+          setOrders(prev => {
+            const exists = prev.some(o => String(o.id) === String(formatted.id));
+            const next = exists
+              ? prev.map(o => (String(o.id) === String(formatted.id) ? formatted : o))
+              : [formatted, ...prev];
+            return sortCashierOrders(next);
+          });
+
           if (payload.eventType === 'INSERT') {
-            const storeNewOrders = filterOrdersByStore([payload.new], storeCode);
-            if (storeNewOrders.length > 0) {
-              notifyNewIncomingOrder(payload.new);
-            }
+            notifyNewIncomingOrder(rawRow);
+            try {
+              processBatchPendingOrders([rawRow], storeCode);
+            } catch (invErr) {}
           }
         })
         .subscribe((status) => {
           if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            console.warn(`[POS Realtime] 狀態異常 (${status})，將於 5 秒後自動重新連線...`);
+            console.warn(`[POS Realtime] 狀態異常 (${status})，將於 10 秒後自動重新連線...`);
             if (reconnectTimer) clearTimeout(reconnectTimer);
-            reconnectTimer = setTimeout(setupRealtimeChannel, 5000);
+            reconnectTimer = setTimeout(setupRealtimeChannel, 10000);
           }
         });
     };
 
     setupRealtimeChannel();
 
-    // 視窗切回前景或網路恢復時，立即同步並確保連線
+    // 視窗切回前景或網路恢復時，以 30 秒節流同步，避免頻繁切換分頁浪費流量
     const handleReactivate = () => {
-      fetchOrders();
+      throttledFetchOrders();
     };
     const handleOnline = () => {
       setupRealtimeChannel();
-      fetchOrders();
+      throttledFetchOrders();
     };
     window.addEventListener('focus', handleReactivate);
     window.addEventListener('online', handleOnline);
     const handleVis = () => {
-      if (document.visibilityState === 'visible') fetchOrders();
+      if (document.visibilityState === 'visible') throttledFetchOrders();
     };
     document.addEventListener('visibilitychange', handleVis);
 
@@ -1678,11 +1748,13 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
     };
   }, [storeCode]);
 
-  // 🛡️ 背景守護輪詢 (每 10 秒以主鍵索引輕量檢查新單，搭配 Realtime 雙重保障且不造成資料庫負擔)
+  // 🛡️ 低頻背景保底同步 (每 2 分鐘且僅於前景分頁執行，搭配 Realtime 單筆推播大幅節省 Supabase 流量)
   useEffect(() => {
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      lastFetchOrdersAtRef.current = Date.now();
       fetchOrders();
-    }, 10000);
+    }, 120000);
 
     return () => clearInterval(interval);
   }, [storeCode]);
@@ -1807,7 +1879,7 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
       setStoreOpenStatus(newStatus);
       try { localStorage.setItem(`${storeCode}_store_open_status`, JSON.stringify(newStatus)); } catch (e) {}
       try {
-        const { data: existOpen } = await supabase.from('menu_items').select('*').eq('name', openStatusKey);
+        const { data: existOpen } = await supabase.from('menu_items').select('id, description').eq('name', openStatusKey);
         if (existOpen && existOpen.length > 0) {
           await supabase.from('menu_items').update({ description: JSON.stringify(newStatus) }).eq('name', openStatusKey);
         } else {
@@ -1823,7 +1895,7 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
       window.dispatchEvent(new Event('storage'));
 
       const closedKey = prefixNameForStore('SYSTEM_SETTING_CLOSED_DATES', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', closedKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', closedKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({ description: JSON.stringify(updated) }).eq('name', closedKey);
       } else {
@@ -1853,7 +1925,7 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
       setStoreOpenStatus(newStatus);
       try { localStorage.setItem(`${storeCode}_store_open_status`, JSON.stringify(newStatus)); } catch (e) {}
       try {
-        const { data: exist } = await supabase.from('menu_items').select('*').eq('name', openStatusKey);
+        const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', openStatusKey);
         if (exist && exist.length > 0) {
           await supabase.from('menu_items').update({ description: JSON.stringify(newStatus) }).eq('name', openStatusKey);
         } else {
@@ -1888,7 +1960,7 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
       }
 
       try {
-        const { data: exist } = await supabase.from('menu_items').select('*').eq('name', openStatusKey);
+        const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', openStatusKey);
         if (exist && exist.length > 0) {
           await supabase.from('menu_items').update({ description: JSON.stringify(newStatus) }).eq('name', openStatusKey);
         } else {
@@ -2461,7 +2533,7 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
 
                   try {
                     const closedKey = 'SYSTEM_SETTING_CLOSED_DATES';
-                    const { data: exist } = await supabase.from('menu_items').select('*').eq('name', closedKey);
+                    const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', closedKey);
                     if (exist && exist.length > 0) {
                       await supabase.from('menu_items').update({ description: JSON.stringify(updated) }).eq('name', closedKey);
                     }

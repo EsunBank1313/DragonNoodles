@@ -846,7 +846,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
 
     try {
       const auditKey = 'SYSTEM_SETTING_CASH_AUDITS';
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', auditKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', auditKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({ description: JSON.stringify(updated) }).eq('name', auditKey);
       } else {
@@ -1405,7 +1405,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
     setInventory(updated);
     localStorage.setItem('restaurant_inventory', JSON.stringify(updated));
     const invKey = prefixNameForStore('SYSTEM_SETTING_INVENTORY', storeCode);
-    supabase.from('menu_items').select('*').eq('name', invKey).then(({ data }) => {
+    supabase.from('menu_items').select('id, description').eq('name', invKey).then(({ data }) => {
       if (data && data.length > 0) {
         supabase.from('menu_items').update({ description: JSON.stringify(updated) }).eq('name', invKey);
       }
@@ -3076,7 +3076,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
   const updateClosedDatesOnCloud = async (newClosedDates) => {
     try {
       const closedKey = prefixNameForStore('SYSTEM_SETTING_CLOSED_DATES', storeCode);
-      const { data: existing } = await supabase.from('menu_items').select('*').eq('name', closedKey);
+      const { data: existing } = await supabase.from('menu_items').select('id, description').eq('name', closedKey);
       if (existing && existing.length > 0) {
         await supabase.from('menu_items').update({
           description: JSON.stringify(newClosedDates)
@@ -3132,9 +3132,9 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
   const fetchExpenses = async () => {
     try {
       const expKey = prefixNameForStore('SYSTEM_SETTING_OPERATING_EXPENSES', storeCode);
-      let { data } = await supabase.from('menu_items').select('*').eq('name', expKey);
+      let { data } = await supabase.from('menu_items').select('id, description').eq('name', expKey);
       if ((!data || data.length === 0) && storeCode !== 'dragon') {
-        const fallbackRes = await supabase.from('menu_items').select('*').eq('name', 'SYSTEM_SETTING_OPERATING_EXPENSES');
+        const fallbackRes = await supabase.from('menu_items').select('id, description').eq('name', 'SYSTEM_SETTING_OPERATING_EXPENSES');
         data = fallbackRes.data;
       }
       if (data && data.length > 0) {
@@ -3154,7 +3154,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
       setExpenses(updated);
       localStorage.setItem(`${storeCode}_restaurant_expenses`, JSON.stringify(updated));
       const expKey = prefixNameForStore('SYSTEM_SETTING_OPERATING_EXPENSES', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', expKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', expKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({
           description: JSON.stringify(updated)
@@ -3256,7 +3256,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
   const saveVendorsToCloud = async (updatedVendors) => {
     try {
       const vendorKey = prefixNameForStore('SYSTEM_SETTING_VENDORS_V2', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', vendorKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', vendorKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({
           description: JSON.stringify(updatedVendors)
@@ -4105,7 +4105,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
     localStorage.setItem('restaurant_manual_revenues', JSON.stringify(updated));
 
     try {
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', 'SYSTEM_SETTING_MANUAL_REVENUE');
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', 'SYSTEM_SETTING_MANUAL_REVENUE');
       if (exist && exist.length > 0) {
         const { error } = await supabase.from('menu_items').update({
           description: JSON.stringify(updated)
@@ -4139,7 +4139,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
     localStorage.setItem('restaurant_manual_revenues', JSON.stringify(updated));
 
     try {
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', 'SYSTEM_SETTING_MANUAL_REVENUE');
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', 'SYSTEM_SETTING_MANUAL_REVENUE');
       if (exist && exist.length > 0) {
         const { error } = await supabase.from('menu_items').update({
           description: JSON.stringify(updated)
@@ -4165,7 +4165,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
   const saveBatchTemplatesToCloud = async (templates) => {
     try {
       const tmplKey = prefixNameForStore('SYSTEM_SETTING_BATCH_YIELD_TEMPLATES', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', tmplKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', tmplKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({ description: JSON.stringify(templates) }).eq('name', tmplKey);
       } else {
@@ -4179,7 +4179,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
   const saveMonthlyBatchLogsToCloud = async (logs) => {
     try {
       const logsKey = prefixNameForStore('SYSTEM_SETTING_MONTHLY_BATCH_LOGS', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', logsKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', logsKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({ description: JSON.stringify(logs) }).eq('name', logsKey);
       } else {

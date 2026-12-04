@@ -129,13 +129,14 @@ export const subscribeGroupRoom = (roomCode, onUpdate) => {
     )
     .subscribe();
 
-  // 2. Fallback polling 每 4 秒拉取一次，防止行動網路跳轉或斷線時漏接推播
+  // 2. 低頻保底輪詢 (每 15 秒且僅前景分頁執行，搭配 Realtime 推播節省 Supabase 流量)
   const pollTimer = setInterval(async () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const room = await getGroupRoom(cleanCode);
     if (room) {
       onUpdate(room);
     }
-  }, 4000);
+  }, 15000);
 
   return () => {
     clearInterval(pollTimer);

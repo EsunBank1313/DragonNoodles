@@ -198,7 +198,7 @@ export default function UnifiedLoginScreen({
       try {
         const sessionKey = prefixNameForStore('SYSTEM_SETTING_ACTIVE_POS_SESSION', storeCode);
         const sessionPayload = { user: staffName, sessionId: sid, lastActive: Date.now() };
-        supabase.from('menu_items').select('*').eq('name', sessionKey).then(({ data: exist }) => {
+        supabase.from('menu_items').select('id, description').eq('name', sessionKey).then(({ data: exist }) => {
           if (exist && exist.length > 0) {
             supabase.from('menu_items').update({ description: JSON.stringify(sessionPayload) }).eq('name', sessionKey);
           } else {

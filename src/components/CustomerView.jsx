@@ -1123,13 +1123,38 @@ export default function CustomerView({ storeCode: propStoreCode, tableNumber: pr
 
   // Listen to Supabase Realtime changes for menu items and the active order status
   useEffect(() => {
+    let menuDebounceTimer = null;
+    // 忽略高頻內部系統設定 (如 POS 心跳、庫存扣減、進貨紀錄)，避免每 45 秒觸發顧客端重載 357KB Base64 菜單圖片
+    const IGNORED_SETTING_KEYWORDS = [
+      'SYSTEM_SETTING_ACTIVE_POS_SESSION',
+      'SYSTEM_SETTING_INVENTORY',
+      'SYSTEM_SETTING_INVENTORY_LOGS',
+      'SYSTEM_SETTING_PROCESSED_ORDER_IDS',
+      'SYSTEM_SETTING_PACKAGING_RULES',
+      'SYSTEM_SETTING_OPERATING_EXPENSES',
+      'SYSTEM_SETTING_MANUAL_REVENUE',
+      'SYSTEM_SETTING_VENDORS',
+      'SYSTEM_SETTING_BATCH_YIELD',
+      'SYSTEM_SETTING_STOCK_AUDIT',
+      'SYSTEM_SETTING_STAFF',
+      'SYSTEM_SETTING_PIN'
+    ];
+
     const menuChannel = supabase.channel('menu-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, () => {
-        fetchMenuItems();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, (payload) => {
+        const changedName = String(payload?.new?.name || payload?.old?.name || '');
+        if (changedName && IGNORED_SETTING_KEYWORDS.some(k => changedName.includes(k))) {
+          return;
+        }
+        if (menuDebounceTimer) clearTimeout(menuDebounceTimer);
+        menuDebounceTimer = setTimeout(() => {
+          fetchMenuItems();
+        }, 1500);
       })
       .subscribe();
 
     return () => {
+      if (menuDebounceTimer) clearTimeout(menuDebounceTimer);
       supabase.removeChannel(menuChannel);
     };
   }, []);
@@ -1155,20 +1180,24 @@ export default function CustomerView({ storeCode: propStoreCode, tableNumber: pr
     };
   }, [activeOrderId]);
 
-  // Polling fallback to ensure customer screen always syncs status in background
+  // Low-frequency fallback polling (20s, foreground only, auto-stops when order completed/deleted)
   useEffect(() => {
     if (!activeOrderId) return;
     const interval = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const { data, error } = await supabase.from('orders').select('*').eq('id', activeOrderId);
         if (!error && data && data.length > 0) {
           const formatted = formatSupabaseOrder(data[0]);
           if (formatted) {
             setAllOrders([formatted]);
+            if (formatted.status === 'completed' || formatted.status === 'deleted') {
+              clearInterval(interval);
+            }
           }
         }
       } catch (e) {}
-    }, 3000);
+    }, 20000);
     return () => clearInterval(interval);
   }, [activeOrderId]);
 

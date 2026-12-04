@@ -888,7 +888,7 @@ const [closedDates, setClosedDates] = useState(() => {
   // Load registered stores list from cloud
   const fetchRegisteredStores = async () => {
     try {
-      const { data } = await supabase.from('menu_items').select('*').eq('name', 'SYSTEM_SETTING_REGISTERED_STORES');
+      const { data } = await supabase.from('menu_items').select('id, description').eq('name', 'SYSTEM_SETTING_REGISTERED_STORES');
       if (data && data.length > 0 && data[0].description) {
         const parsed = JSON.parse(data[0].description);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1016,7 +1016,7 @@ const [closedDates, setClosedDates] = useState(() => {
       ];
 
       for (const row of settingsToInsert) {
-        const { data: exist } = await supabase.from('menu_items').select('*').eq('name', row.name);
+        const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', row.name);
         if (exist && exist.length > 0) {
           await supabase.from('menu_items').update(row).eq('name', row.name);
         } else {
@@ -1052,7 +1052,7 @@ const [closedDates, setClosedDates] = useState(() => {
       const updatedList = [...registeredStores.filter(s => s.code !== rawCode), newStoreEntry];
       syncRegisteredStoresCache(updatedList);
       
-      const { data: existList } = await supabase.from('menu_items').select('*').eq('name', 'SYSTEM_SETTING_REGISTERED_STORES');
+      const { data: existList } = await supabase.from('menu_items').select('id, description').eq('name', 'SYSTEM_SETTING_REGISTERED_STORES');
       if (existList && existList.length > 0) {
         await supabase.from('menu_items').update({ description: JSON.stringify(updatedList) }).eq('name', 'SYSTEM_SETTING_REGISTERED_STORES');
       } else {
@@ -1425,7 +1425,7 @@ const [closedDates, setClosedDates] = useState(() => {
   const handleSaveGlobalCategories = async (newCats) => {
     try {
       const catKey = prefixNameForStore('SYSTEM_SETTING_PRODUCT_CATEGORIES', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', catKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', catKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({ description: JSON.stringify(newCats) }).eq('name', catKey);
       } else {
@@ -1441,7 +1441,7 @@ const [closedDates, setClosedDates] = useState(() => {
   const handleSaveBlacklist = async (newBlacklist) => {
     try {
       const blKey = prefixNameForStore('SYSTEM_SETTING_BLACKLIST', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', blKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', blKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({ description: JSON.stringify(newBlacklist) }).eq('name', blKey);
       } else {
@@ -1477,7 +1477,7 @@ const [closedDates, setClosedDates] = useState(() => {
 const handleSaveGlobalAddons = async (newAddons) => {
     try {
       const addonKey = prefixNameForStore('SYSTEM_SETTING_GLOBAL_ADDONS', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', addonKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', addonKey);
       
       if (exist && exist.length > 0) {
         const { error } = await supabase.from('menu_items').update({
@@ -1526,7 +1526,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
   const handleSaveGlobalUpgradeCombos = async (updatedList) => {
     try {
       const upgradeKey = prefixNameForStore('SYSTEM_SETTING_UPGRADE_COMBOS', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', upgradeKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', upgradeKey);
       
       if (exist && exist.length > 0) {
         const { error } = await supabase.from('menu_items').update({
@@ -1557,7 +1557,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
   const handleSaveGlobalCondiments = async (newCondiments) => {
     try {
       const condKey = prefixNameForStore('SYSTEM_SETTING_GLOBAL_CONDIMENTS', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', condKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', condKey);
       
       if (exist && exist.length > 0) {
         const { error } = await supabase.from('menu_items').update({
@@ -1720,7 +1720,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
   const handleSaveReceiptConfig = async (config) => {
     try {
       const configKey = prefixNameForStore('SYSTEM_SETTING_RECEIPT_CONFIG', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', configKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', configKey);
       if (exist && exist.length > 0) {
         const { error } = await supabase.from('menu_items').update({
           description: JSON.stringify(config)
@@ -1753,7 +1753,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
         category: 'settings',
         description: JSON.stringify(autoOpenConfig)
       };
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', autoOpenKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', autoOpenKey);
       if (exist && exist.length > 0) {
         const { error } = await supabase.from('menu_items').update({ description: payload.description }).eq('name', autoOpenKey);
         if (error) throw error;
@@ -1944,7 +1944,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
   const handleSaveStaffToCloud = async (updatedList) => {
     try {
       const staffKey = prefixNameForStore('SYSTEM_SETTING_STAFF_LIST', storeCode);
-      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', staffKey);
+      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', staffKey);
       if (exist && exist.length > 0) {
         await supabase.from('menu_items').update({ description: JSON.stringify(updatedList) }).eq('name', staffKey);
       } else {
@@ -2064,7 +2064,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
               localStorage.setItem('restaurant_closed_dates', JSON.stringify(updated));
               window.dispatchEvent(new Event('storage'));
 
-              const { data: exist } = await supabase.from('menu_items').select('*').eq('name', closedKey);
+              const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', closedKey);
               if (exist && exist.length > 0) {
                 await supabase.from('menu_items').update({ description: JSON.stringify(updated) }).eq('name', closedKey);
               } else {
@@ -3942,7 +3942,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
                     };
 
                     const heroKey = prefixNameForStore('SYSTEM_SETTING_STORE_HERO', storeCode);
-                    const { data: exist } = await supabase.from('menu_items').select('*').eq('name', heroKey);
+                    const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', heroKey);
                     if (exist && exist.length > 0) {
                       await supabase.from('menu_items').update({ description: JSON.stringify(heroData) }).eq('name', heroKey);
                     } else {
@@ -3954,7 +3954,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
                       ...heroData
                     };
                     const profKey = prefixNameForStore('SYSTEM_SETTING_STORE_PROFILE', storeCode);
-                    const { data: existProfile } = await supabase.from('menu_items').select('*').eq('name', profKey);
+                    const { data: existProfile } = await supabase.from('menu_items').select('id, description').eq('name', profKey);
                     if (existProfile && existProfile.length > 0) {
                       await supabase.from('menu_items').update({ description: JSON.stringify(updatedProfile) }).eq('name', profKey);
                     }
@@ -4114,7 +4114,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
                   onClick={async () => {
                     try {
                       const payKey = prefixNameForStore('SYSTEM_SETTING_PAYMENT_METHODS', storeCode);
-                      const { data: exist } = await supabase.from('menu_items').select('*').eq('name', payKey);
+                      const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', payKey);
                       if (exist && exist.length > 0) {
                         await supabase.from('menu_items').update({ description: JSON.stringify(paymentMethods) }).eq('name', payKey);
                       } else {
@@ -4205,7 +4205,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
                 onClick={async () => {
                   try {
                     const typeKey = prefixNameForStore('SYSTEM_SETTING_POS_DEFAULT_ORDER_TYPE', storeCode);
-                    const { data: existType } = await supabase.from('menu_items').select('*').eq('name', typeKey);
+                    const { data: existType } = await supabase.from('menu_items').select('id, description').eq('name', typeKey);
                     if (existType && existType.length > 0) {
                       await supabase.from('menu_items').update({ description: posDefaultOrderType }).eq('name', typeKey);
                     } else {
@@ -4213,7 +4213,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
                     }
 
                     const payKey = prefixNameForStore('SYSTEM_SETTING_POS_PAYMENT_METHODS', storeCode);
-                    const { data: existPay } = await supabase.from('menu_items').select('*').eq('name', payKey);
+                    const { data: existPay } = await supabase.from('menu_items').select('id, description').eq('name', payKey);
                     if (existPay && existPay.length > 0) {
                       await supabase.from('menu_items').update({ description: JSON.stringify(posPaymentMethods) }).eq('name', payKey);
                     } else {
@@ -4318,7 +4318,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
                 onClick={async () => {
                   try {
                     const receiptKey = prefixNameForStore('SYSTEM_SETTING_RECEIPT_CONFIG', storeCode);
-                    const { data: exist } = await supabase.from('menu_items').select('*').eq('name', receiptKey);
+                    const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', receiptKey);
                     if (exist && exist.length > 0) {
                       await supabase.from('menu_items').update({ description: JSON.stringify(receiptConfig) }).eq('name', receiptKey);
                     } else {
@@ -4432,7 +4432,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
                     };
 
                     const profKey = prefixNameForStore('SYSTEM_SETTING_STORE_PROFILE', storeCode);
-                    const { data: existProfile } = await supabase.from('menu_items').select('*').eq('name', profKey);
+                    const { data: existProfile } = await supabase.from('menu_items').select('id, description').eq('name', profKey);
                     if (existProfile && existProfile.length > 0) {
                       await supabase.from('menu_items').update({ description: JSON.stringify(profileData) }).eq('name', profKey);
                     } else {
@@ -4673,7 +4673,7 @@ const handleSaveGlobalAddons = async (newAddons) => {
                       }
                       try {
                         const pinKey = prefixNameForStore('SYSTEM_SETTING_ADMIN_PIN', storeCode);
-                        const { data: exist } = await supabase.from('menu_items').select('*').eq('name', pinKey);
+                        const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', pinKey);
                         if (exist && exist.length > 0) {
                           await supabase.from('menu_items').update({ description: newAdminPin.trim() }).eq('name', pinKey);
                         } else {
