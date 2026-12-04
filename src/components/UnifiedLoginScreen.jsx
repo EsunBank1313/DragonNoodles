@@ -198,13 +198,18 @@ export default function UnifiedLoginScreen({
       try {
         const sessionKey = prefixNameForStore('SYSTEM_SETTING_ACTIVE_POS_SESSION', storeCode);
         const sessionPayload = { user: staffName, sessionId: sid, lastActive: Date.now() };
-        supabase.from('menu_items').select('id, description').eq('name', sessionKey).then(({ data: exist }) => {
-          if (exist && exist.length > 0) {
-            supabase.from('menu_items').update({ description: JSON.stringify(sessionPayload) }).eq('name', sessionKey);
-          } else {
-            supabase.from('menu_items').insert([{ name: sessionKey, price: 0, category: 'settings', description: JSON.stringify(sessionPayload) }]);
+        (async () => {
+          try {
+            const { data: exist } = await supabase.from('menu_items').select('id, description').eq('name', sessionKey);
+            if (exist && exist.length > 0) {
+              await supabase.from('menu_items').update({ description: JSON.stringify(sessionPayload) }).eq('id', exist[0].id);
+            } else {
+              await supabase.from('menu_items').insert([{ name: sessionKey, price: 0, category: 'settings', description: JSON.stringify(sessionPayload) }]);
+            }
+          } catch (e) {
+            console.warn("Session update error:", e);
           }
-        }).catch(e => console.warn("Session update error:", e));
+        })();
       } catch (e) {}
     }
   };

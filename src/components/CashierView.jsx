@@ -143,37 +143,53 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
     };
 
     let cachedSessionRowId = null;
-    const checkAndSendHeartbeat = async () => {
+    const mountTime = Date.now();
+    const claimOrCheckHeartbeat = async (isInitialClaim = false) => {
       if (isKickedOutRef.current) return;
-      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!isInitialClaim && typeof document !== 'undefined' && document.hidden) return;
       try {
         const { data } = await supabase.from('menu_items').select('id, description').eq('name', sessionKey);
         if (data && data.length > 0) {
           cachedSessionRowId = data[0].id;
-          if (data[0].description) {
+          // 首次掛載代表剛通過密碼登入，直接宣告接管本機連線；後續心跳才檢查是否被更新的裝置取代
+          if (!isInitialClaim && data[0].description) {
             const cloudSession = JSON.parse(data[0].description);
-            if (cloudSession && cloudSession.sessionId && cloudSession.sessionId !== sessionId && (Date.now() - Number(cloudSession.lastActive || 0) <= 360000)) {
+            if (
+              cloudSession &&
+              cloudSession.sessionId &&
+              cloudSession.sessionId !== sessionId &&
+              Number(cloudSession.lastActive || 0) > mountTime &&
+              (Date.now() - Number(cloudSession.lastActive || 0) <= 360000)
+            ) {
               handleDeviceKickout(cloudSession.user);
               return;
             }
           }
         }
 
-        if (!isKickedOutRef.current && cachedSessionRowId) {
+        if (!isKickedOutRef.current) {
           const sessionPayload = { user: cashierName, sessionId, lastActive: Date.now() };
-          await supabase
-            .from('menu_items')
-            .update({ description: JSON.stringify(sessionPayload) })
-            .eq('id', cachedSessionRowId);
+          if (cachedSessionRowId) {
+            await supabase
+              .from('menu_items')
+              .update({ description: JSON.stringify(sessionPayload) })
+              .eq('id', cachedSessionRowId);
+          } else {
+            const { data: inserted } = await supabase
+              .from('menu_items')
+              .insert([{ name: sessionKey, price: 0, category: 'settings', description: JSON.stringify(sessionPayload) }])
+              .select('id');
+            if (inserted && inserted.length > 0) cachedSessionRowId = inserted[0].id;
+          }
         }
       } catch (err) {
         console.warn("Heartbeat error:", err);
       }
     };
 
-    checkAndSendHeartbeat();
+    claimOrCheckHeartbeat(true);
     // 降低心跳頻率至每 3 分鐘一次，避免頻繁寫入 menu_items 浪費 Supabase 免費額度
-    const interval = setInterval(checkAndSendHeartbeat, 180000);
+    const interval = setInterval(() => claimOrCheckHeartbeat(false), 180000);
 
     const channel = supabase.channel(`pos-active-session-${storeCode}-${Date.now()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items', filter: `name=eq.${sessionKey}` }, (payload) => {
@@ -181,7 +197,13 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
         if (payload.new && payload.new.description) {
           try {
             const cloudSession = JSON.parse(payload.new.description);
-            if (cloudSession && cloudSession.sessionId && cloudSession.sessionId !== sessionId && (Date.now() - Number(cloudSession.lastActive || 0) <= 25000)) {
+            if (
+              cloudSession &&
+              cloudSession.sessionId &&
+              cloudSession.sessionId !== sessionId &&
+              Number(cloudSession.lastActive || 0) > mountTime &&
+              (Date.now() - Number(cloudSession.lastActive || 0) <= 30000)
+            ) {
               handleDeviceKickout(cloudSession.user);
             }
           } catch (e) {}
@@ -2560,7 +2582,7 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
             </button>
             {onLogout && (
               <button 
-                onClick={onLogout}
+                onClick={handleShiftLogoutOnly}
                 style={{
                   flex: 1,
                   padding: '10px',
