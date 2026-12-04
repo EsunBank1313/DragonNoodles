@@ -1050,6 +1050,7 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
       deliveryPlatforms: true, // 門市現場 vs 外送雙平台效益分析
       batchYield: true,        // 大單位物料換算與產能效益分析 (大小碗)
       specsBreakdown: true,    // 後台商品規格銷售月統計 (大小碗/尺寸/口味)
+      ingredientUsage: true,   // 各食材區間用量與採購統計
       weekdayWeekend: true,    // 平日 vs 假日 營收對比
       dayOfWeek: true,         // 週一至週日 營業熱度分佈
       monthlyLedger: true      // 歷程明細對帳表
@@ -1393,6 +1394,80 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
     return { start: '2000-01-01', end: '2099-12-31', label: '🌐 全部歷史紀錄' };
   };
 
+  // 🥬 統計指定日期區間內各食材之採購用量、次數、平均單價與成本佔比
+  const computeIngredientUsageInRange = (startDate, endDate) => {
+    const map = {};
+    let totalCost = 0;
+    let totalRecords = 0;
+
+    (purchases || []).forEach(p => {
+      if (!p || p.status === 'cancelled' || p.status === 'deleted') return;
+      const d = String(p.date || '').slice(0, 10);
+      if (!d || d < startDate || d > endDate) return;
+
+      const name = String(p.itemName || p.item_name || '未知食材').trim();
+      const cost = Number(p.cost) || 0;
+      const rawQtyStr = String(p.quantity || p.qty || '1').trim();
+      const numMatch = rawQtyStr.match(/(\d+(?:\.\d+)?)/);
+      let qtyNum = numMatch ? parseFloat(numMatch[1]) : 1;
+      let unit = rawQtyStr.replace(/^\s*\d+(?:\.\d+)?\s*/, '').trim();
+      if (!numMatch) {
+        if (rawQtyStr.startsWith('一')) {
+          qtyNum = 1;
+          unit = rawQtyStr.slice(1).trim();
+        } else if (rawQtyStr.startsWith('半')) {
+          qtyNum = 0.5;
+          unit = rawQtyStr.slice(1).trim();
+        }
+      }
+      if (!unit) unit = '份';
+
+      totalCost += cost;
+      totalRecords += 1;
+
+      if (!map[name]) {
+        map[name] = {
+          name,
+          totalCost: 0,
+          purchaseCount: 0,
+          unitTotals: {},
+          vendors: new Set(),
+          lastDate: d
+        };
+      }
+      map[name].totalCost += cost;
+      map[name].purchaseCount += 1;
+      map[name].unitTotals[unit] = (map[name].unitTotals[unit] || 0) + qtyNum;
+      if (p.vendor) map[name].vendors.add(p.vendor);
+      if (d > map[name].lastDate) map[name].lastDate = d;
+    });
+
+    const list = Object.values(map).map(entry => {
+      const unitEntries = Object.entries(entry.unitTotals);
+      const qtyDisplay = unitEntries
+        .map(([u, val]) => `${Number.isInteger(val) ? val : Number(val.toFixed(2))} ${u}`)
+        .join(' + ');
+      const primaryUnit = unitEntries.length === 1 ? unitEntries[0][0] : '';
+      const primaryQty = unitEntries.length === 1 ? unitEntries[0][1] : 0;
+      const avgUnitPrice = primaryQty > 0 ? Math.round(entry.totalCost / primaryQty) : null;
+      const costShare = totalCost > 0 ? ((entry.totalCost / totalCost) * 100) : 0;
+      return {
+        name: entry.name,
+        totalCost: entry.totalCost,
+        purchaseCount: entry.purchaseCount,
+        qtyDisplay,
+        primaryUnit,
+        primaryQty,
+        avgUnitPrice,
+        costShare,
+        vendorsText: Array.from(entry.vendors).join('、') || '—',
+        lastDate: entry.lastDate
+      };
+    }).sort((a, b) => b.totalCost - a.totalCost);
+
+    return { list, totalCost, totalRecords };
+  };
+
   // Toggle Watched status on inventory item for POS alerts
   const handleToggleWatchInventoryItem = (itemName) => {
     const updated = inventory.map(i => {
@@ -1714,6 +1789,20 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
       const rPct = totalRevAll > 0 ? ((item.revenue / totalRevAll) * 100).toFixed(1) : '0.0';
       csv += `${idx + 1},${item.name.replace(/,/g, ' ')},${item.qty},${qPct}%,${item.revenue},${rPct}%,${item.cost},${item.grossProfit},${item.grossMargin.toFixed(1)}%\n`;
     });
+
+    // 5. Ingredient Usage & Purchase Summary Section
+    const csvIngredientUsage = computeIngredientUsageInRange(range.start, range.end);
+    if (csvIngredientUsage.list.length > 0) {
+      const openDays = Math.max(1, activeDays.length);
+      csv += `\n=== 各食材區間用量與採購統計 ===\n`;
+      csv += `排行, 食材/耗材品項, 區間總用量, 日均用量, 進貨次數, 平均單價(NT$), 區間總金額(NT$), 佔進貨成本比重(%), 主要供應商\n`;
+      csvIngredientUsage.list.forEach((item, idx) => {
+        const dailyAvg = item.primaryUnit && item.primaryQty > 0 ? `${(item.primaryQty / openDays).toFixed(2)} ${item.primaryUnit}/天` : '-';
+        const unitPrice = item.avgUnitPrice !== null ? `NT$ ${item.avgUnitPrice}/${item.primaryUnit}` : '多單位';
+        csv += `${idx + 1},${item.name.replace(/,/g, ' ')},${item.qtyDisplay.replace(/,/g, ' ')},${dailyAvg},${item.purchaseCount} 次,${unitPrice},${item.totalCost},${item.costShare.toFixed(1)}%,${item.vendorsText.replace(/,/g, ' ')}\n`;
+      });
+      csv += `合計,共 ${csvIngredientUsage.list.length} 項,-,-,共 ${csvIngredientUsage.totalRecords} 筆,-,${csvIngredientUsage.totalCost},100.0%,\n`;
+    }
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -2553,6 +2642,58 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
                 </tr>`;
               }).join('')
             }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="table-card">
+      <div class="chart-title">🥬 各食材區間用量與採購統計</div>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>食材 / 耗材品項</th>
+              <th>區間總用量</th>
+              <th>日均用量</th>
+              <th>進貨次數</th>
+              <th>平均單價</th>
+              <th>區間總金額</th>
+              <th>佔進貨成本比重</th>
+              <th>主要供應商</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${(() => {
+              const htmlIngUsage = computeIngredientUsageInRange(range.start, range.end);
+              const openDaysHtml = Math.max(1, activeDays.length);
+              if (htmlIngUsage.list.length === 0) {
+                return '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:16px;">此區間尚無食材採購用量紀錄</td></tr>';
+              }
+              return htmlIngUsage.list.map(item => {
+                const dailyAvg = item.primaryUnit && item.primaryQty > 0
+                  ? `${(item.primaryQty / openDaysHtml).toFixed(2)} ${item.primaryUnit}/天`
+                  : '—';
+                const unitPrice = item.avgUnitPrice !== null ? `NT$ ${item.avgUnitPrice.toLocaleString()} / ${item.primaryUnit}` : '多單位';
+                return `
+                <tr>
+                  <td style="font-weight:bold;">${item.name}</td>
+                  <td style="font-weight:bold;color:var(--primary);">${item.qtyDisplay}</td>
+                  <td style="color:var(--text-muted);">${dailyAvg}</td>
+                  <td>${item.purchaseCount} 次</td>
+                  <td style="color:var(--text-muted);">${unitPrice}</td>
+                  <td style="font-weight:bold;color:#ea580c;">NT$ ${item.totalCost.toLocaleString()}</td>
+                  <td style="font-weight:bold;">${item.costShare.toFixed(1)}%</td>
+                  <td style="color:var(--text-muted);">${item.vendorsText}</td>
+                </tr>`;
+              }).join('') + `
+                <tr style="font-weight:bold;background:rgba(255,255,255,0.03);">
+                  <td>合計 (${htmlIngUsage.list.length} 項)</td>
+                  <td colspan="4" style="color:var(--text-muted);">共 ${htmlIngUsage.totalRecords} 筆進貨紀錄</td>
+                  <td style="color:#ea580c;">NT$ ${htmlIngUsage.totalCost.toLocaleString()}</td>
+                  <td colspan="2">100.0%</td>
+                </tr>`;
+            })()}
           </tbody>
         </table>
       </div>
@@ -8904,6 +9045,104 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
                     )}
                   </div>
 
+                  {/* 🥬 各食材區間用量與採購統計 */}
+                  {monthlyReportVisibility.ingredientUsage !== false && (() => {
+                    const usageStats = computeIngredientUsageInRange(range.start, range.end);
+                    const openDaysInRange = Math.max(1, weekdayDaysCount + weekendDaysCount);
+                    return (
+                      <div style={{
+                        backgroundColor: 'var(--bg-card)',
+                        border: '1px solid var(--border)',
+                        borderRadius: '12px',
+                        padding: '18px',
+                        marginBottom: '20px',
+                        boxShadow: 'var(--shadow-sm)'
+                      }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+                          <div>
+                            <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 'bold', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <span>🥬</span> 各食材區間用量與採購統計 ({range.label})
+                            </h4>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              共 {usageStats.list.length} 種食材／耗材，累計 {usageStats.totalRecords} 筆進貨紀錄，總金額 <strong style={{ color: '#ea580c' }}>NT$ {usageStats.totalCost.toLocaleString()}</strong>（以區間內 {weekdayDaysCount + weekendDaysCount} 個營業日換算日均用量）
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleMonthlyModule('ingredientUsage', false)}
+                            style={{ padding: '4px 8px', fontSize: '0.72rem', borderRadius: '4px', border: '1px solid var(--border)', backgroundColor: 'transparent', color: 'var(--text-muted)', cursor: 'pointer' }}
+                            title="隱藏此統計模組"
+                          >
+                            ✕ 隱藏此統計
+                          </button>
+                        </div>
+
+                        {usageStats.list.length === 0 ? (
+                          <div style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem', backgroundColor: 'var(--bg-body)', borderRadius: '8px' }}>
+                            此統計區間內尚無食材進貨用量紀錄
+                          </div>
+                        ) : (
+                          <div style={{ overflowX: 'auto', backgroundColor: 'var(--bg-body)', borderRadius: '8px', border: '1px solid var(--border)' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', textAlign: 'left' }}>
+                              <thead>
+                                <tr style={{ backgroundColor: 'var(--bg-input)', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)' }}>
+                                  <th style={{ padding: '8px 12px' }}>食材 / 耗材品項</th>
+                                  <th style={{ padding: '8px 12px' }}>區間總用量</th>
+                                  <th style={{ padding: '8px 12px' }}>日均用量</th>
+                                  <th style={{ padding: '8px 12px' }}>進貨次數</th>
+                                  <th style={{ padding: '8px 12px' }}>平均單價</th>
+                                  <th style={{ padding: '8px 12px', textAlign: 'right' }}>區間總金額</th>
+                                  <th style={{ padding: '8px 12px', minWidth: '120px' }}>佔進貨成本比重</th>
+                                  <th style={{ padding: '8px 12px' }}>主要供應商</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {usageStats.list.map(item => {
+                                  const dailyAvgText = item.primaryUnit && item.primaryQty > 0
+                                    ? `${(item.primaryQty / openDaysInRange).toFixed(2)} ${item.primaryUnit}/天`
+                                    : '—';
+                                  return (
+                                    <tr key={item.name} style={{ borderBottom: '1px solid var(--border)' }}>
+                                      <td style={{ padding: '9px 12px', fontWeight: 'bold', color: 'var(--text-main)' }}>{item.name}</td>
+                                      <td style={{ padding: '9px 12px', fontWeight: 'bold', color: 'var(--primary)' }}>{item.qtyDisplay}</td>
+                                      <td style={{ padding: '9px 12px', color: 'var(--text-muted)' }}>{dailyAvgText}</td>
+                                      <td style={{ padding: '9px 12px' }}>{item.purchaseCount} 次</td>
+                                      <td style={{ padding: '9px 12px', color: 'var(--text-muted)' }}>
+                                        {item.avgUnitPrice !== null ? `NT$ ${item.avgUnitPrice.toLocaleString()} / ${item.primaryUnit}` : '多單位'}
+                                      </td>
+                                      <td style={{ padding: '9px 12px', textAlign: 'right', fontWeight: 'bold', color: '#ea580c' }}>
+                                        NT$ {item.totalCost.toLocaleString()}
+                                      </td>
+                                      <td style={{ padding: '9px 12px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                          <div style={{ flex: 1, height: '6px', backgroundColor: 'var(--border)', borderRadius: '3px', overflow: 'hidden' }}>
+                                            <div style={{ width: `${Math.min(100, item.costShare)}%`, height: '100%', backgroundColor: '#ea580c' }} />
+                                          </div>
+                                          <span style={{ fontSize: '0.72rem', fontWeight: 'bold', minWidth: '38px', textAlign: 'right' }}>
+                                            {item.costShare.toFixed(1)}%
+                                          </span>
+                                        </div>
+                                      </td>
+                                      <td style={{ padding: '9px 12px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>{item.vendorsText}</td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                              <tfoot>
+                                <tr style={{ backgroundColor: 'var(--bg-input)', fontWeight: 'bold' }}>
+                                  <td style={{ padding: '10px 12px' }}>合計 ({usageStats.list.length} 項)</td>
+                                  <td colSpan="4" style={{ padding: '10px 12px', color: 'var(--text-muted)' }}>共 {usageStats.totalRecords} 筆採購紀錄</td>
+                                  <td style={{ padding: '10px 12px', textAlign: 'right', color: '#ea580c' }}>NT$ {usageStats.totalCost.toLocaleString()}</td>
+                                  <td colSpan="2" style={{ padding: '10px 12px' }}>100.0%</td>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {monthlyReportVisibility.monthlyLedger !== false && (
                   <div>
                   <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '16px' }}>根據資料庫中訂單交易額與支出流，每月進行自動化對帳與結算淨利。您也可以手動補登非系統記錄的人工營業額。</p>
@@ -11405,6 +11644,12 @@ export default function BookkeepingView({ storeCode: propStoreCode, onBackToDemo
                   icon: '🏷️',
                   title: '後台商品規格銷售分佈月統計',
                   desc: '自動連動後台商品設定之多規格，統計各商品大小碗、口味、規格銷售碗數與比例。'
+                },
+                {
+                  key: 'ingredientUsage',
+                  icon: '🥬',
+                  title: '各食材區間用量與採購統計',
+                  desc: '自動彙整所選區間內各項食材與耗材的總用量、日均消耗、進貨次數、平均單價與成本佔比。'
                 },
                 {
                   key: 'weekdayWeekend',
