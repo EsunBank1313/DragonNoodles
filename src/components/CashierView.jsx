@@ -146,7 +146,6 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
     const mountTime = Date.now();
     const claimOrCheckHeartbeat = async (isInitialClaim = false) => {
       if (isKickedOutRef.current) return;
-      if (!isInitialClaim && typeof document !== 'undefined' && document.hidden) return;
       try {
         const { data } = await supabase.from('menu_items').select('id, description').eq('name', sessionKey);
         if (data && data.length > 0) {

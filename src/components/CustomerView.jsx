@@ -705,6 +705,7 @@ export default function CustomerView({ storeCode: propStoreCode, tableNumber: pr
 
   const [storeAddress, setStoreAddress] = useState('');
   const [storePhone, setStorePhone] = useState('');
+  const [activePosSession, setActivePosSession] = useState(null);
   const [storeOpenStatus, setStoreOpenStatus] = useState(() => {
     try {
       const cached = localStorage.getItem(`${storeCode}_store_open_status`);
@@ -841,6 +842,17 @@ export default function CustomerView({ storeCode: propStoreCode, tableNumber: pr
             setStoreOpenStatus(parsed);
             localStorage.setItem(`${storeCode}_store_open_status`, JSON.stringify(parsed));
           } catch (e) {}
+        }
+
+        const posSessionItem = storeItems.find(item => item.name === 'SYSTEM_SETTING_ACTIVE_POS_SESSION');
+        if (posSessionItem && posSessionItem.description) {
+          try {
+            setActivePosSession(JSON.parse(posSessionItem.description));
+          } catch (e) {
+            setActivePosSession(null);
+          }
+        } else {
+          setActivePosSession(null);
         }
 
         const autoOpenKey = prefixNameForStore('SYSTEM_SETTING_AUTO_OPEN_CONFIG', storeCode);
@@ -1140,9 +1152,21 @@ export default function CustomerView({ storeCode: propStoreCode, tableNumber: pr
       'SYSTEM_SETTING_PIN'
     ];
 
+    const sessionKey = prefixNameForStore('SYSTEM_SETTING_ACTIVE_POS_SESSION', storeCode);
     const menuChannel = supabase.channel('menu-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, (payload) => {
         const changedName = String(payload?.new?.name || payload?.old?.name || '');
+        // 若 POS 登入/登出狀態變更，直接記憶體更新營業狀態（不重載 357KB 菜單圖片）
+        if (changedName === sessionKey || (storeCode === 'dragon' && changedName === 'SYSTEM_SETTING_ACTIVE_POS_SESSION')) {
+          if (payload?.new?.description) {
+            try {
+              setActivePosSession(JSON.parse(payload.new.description));
+            } catch (e) {}
+          } else {
+            setActivePosSession(null);
+          }
+          return;
+        }
         if (changedName && IGNORED_SETTING_KEYWORDS.some(k => changedName.includes(k))) {
           return;
         }
@@ -1761,32 +1785,19 @@ export default function CustomerView({ storeCode: propStoreCode, tableNumber: pr
     (storeOpenStatus.close_date === taipeiDateStr || storeOpenStatus.closed_at?.startsWith(taipeiDateStr))
   );
 
-  // Check if explicitly opened TODAY
-  const isManuallyOpenedToday = Boolean(
-    storeOpenStatus &&
-    (storeOpenStatus.is_open === true || storeOpenStatus.isOpen === true) &&
-    (storeOpenStatus.open_date === taipeiDateStr || storeOpenStatus.opened_at?.startsWith(taipeiDateStr))
+  // 規則 B：以 POS 機是否登入連線為準（取消固定 07:00~13:00 自動開門）
+  // 只要 POS 有登入且 10 分鐘內有心跳（且未手動關帳），即視為營業中；POS 一登出或未登入，自動顯示休息中
+  const isPosLoggedIn = Boolean(
+    activePosSession &&
+    activePosSession.sessionId &&
+    (Date.now() - Number(activePosSession.lastActive || 0) <= 600000)
   );
 
-  // Auto-open eligibility: enabled, operating day, and time >= openTime (default 07:00)
-  const autoOpenTime = autoOpenConfig?.openTime || '07:00';
-  const isOperatingDay = (autoOpenConfig?.daysOfWeek || [0, 2, 3, 4, 5, 6]).includes(taipeiDay);
-  const isAutoOpenEligible = Boolean(
-    autoOpenConfig?.enabled !== false &&
-    isOperatingDay &&
-    taipeiTimeStr >= autoOpenTime &&
-    taipeiTimeStr < '13:00'
-  );
-
-  // Scheduled holiday check (if not manually opened today and not auto-open eligible)
-  const isTodayHoliday = closedDates.includes(todayStr) && !isManuallyOpenedToday && !isAutoOpenEligible;
+  // Scheduled holiday check (if POS is not logged in)
+  const isTodayHoliday = closedDates.includes(todayStr) && !isPosLoggedIn;
 
   // Determine whether store is open for ordering
-  const isStoreOpenToday = (!isTodayHoliday && !isManuallyClosedToday) && (
-    isManuallyOpenedToday ||
-    isAutoOpenEligible ||
-    (autoOpenConfig?.enabled === false && taipeiTimeStr >= '07:00' && taipeiTimeStr < '13:00')
-  );
+  const isStoreOpenToday = !isManuallyClosedToday && isPosLoggedIn;
 
   // Is closed (holiday or daily closing completed)
   const isClosed = isTodayHoliday || isManuallyClosedToday;
@@ -1818,14 +1829,14 @@ export default function CustomerView({ storeCode: propStoreCode, tableNumber: pr
           alignItems: 'center',
           gap: '14px'
         }}>
-          <span style={{ fontSize: '3.8rem' }}>🛎️</span>
+          <span style={{ fontSize: '3.8rem' }}>🌙</span>
           <h2 style={{ fontSize: '1.4rem', fontWeight: 'bold', margin: '0', color: 'var(--primary)' }}>
-            本日尚未開始營業
+            目前休息中
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', lineHeight: '1.7', margin: 0 }}>
             歡迎光臨【{storeName}】！<br />
-            目前店家<strong>尚未開店</strong>，暫未開放線上點餐。<br />
-            請稍候門市人員開店營業後再進行點餐，感謝您的耐心等候！
+            門市目前<strong>休息中（尚未營業或已打烊）</strong>，暫停開放線上點餐。<br />
+            請於門市營業時間再行點餐，感謝您的光臨與支持！
           </p>
           {storePhone && (
             <div style={{ marginTop: '8px', fontSize: '0.85rem', fontWeight: 'bold', color: 'var(--text-main)' }}>
