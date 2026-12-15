@@ -3443,6 +3443,31 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
             <span>{isAutoPrintEnabled ? '出單機: 🟢 自動出單' : '出單機: 🟡 手動出單'}</span>
           </button>
 
+          {/* 🔄 一鍵重新整理頁面按鈕（全螢幕 POS 免重啟程式即可載入最新版與同步資料） */}
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              height: '36px',
+              padding: '0 10px',
+              fontSize: '0.82rem',
+              borderRadius: '6px',
+              border: '1px solid var(--border)',
+              backgroundColor: 'var(--bg-body)',
+              color: 'var(--text-main)',
+              cursor: 'pointer',
+              fontWeight: 'bold',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+              whiteSpace: 'nowrap'
+            }}
+            title="重新整理 POS 畫面並載入最新版本（不需關閉重啟程式）"
+          >
+            <span>🔄</span>
+            <span>重新整理</span>
+          </button>
+
           {/* ⚠️ 今日待出單/未列印提醒與一鍵補印按鈕 (若今日有未出單之訂單時醒目顯示) */}
           {unprintedOrdersList.length > 0 && (
             <button
