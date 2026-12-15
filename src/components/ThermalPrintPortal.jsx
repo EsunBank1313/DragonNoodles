@@ -2,35 +2,7 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
 export default function ThermalPrintPortal({ printPayload, onClose }) {
-  if (!printPayload) return null;
-
-  const { type, order, data, storeProfile = {}, receiptConfig = {} } = printPayload;
-  const storeName = storeProfile.storeName || '龍城麵線';
-  const savedPaperWidth = typeof localStorage !== 'undefined' ? (localStorage.getItem('pos_paper_width') || receiptConfig?.paperWidth || '58mm') : (receiptConfig?.paperWidth || '58mm');
-  const is58mm = (savedPaperWidth === '58mm');
-  
-  // 58mm: 41mm width with 1mm padding prevents right clipping on all thermal printers; 80mm: 68mm width
-  const printWidth = is58mm ? '41mm' : '68mm';
-  
-  // Enlarged bold typography for clear readability
-  const baseFontSize = is58mm ? '12px' : '15px';
-  const titleFontSize = is58mm ? '17px' : '22px';
-  const subFontSize = is58mm ? '11px' : '14px';
-  const badgeFontSize = is58mm ? '16px' : '20px';
-  const itemFontSize = is58mm ? '13px' : '16px';
-  const specFontSize = is58mm ? '11px' : '13px';
-  const qtyFontSize = is58mm ? '17px' : '22px';
-
-  // Helper to extract cart items safely
-  const getCartItems = (ord) => {
-    if (!ord) return [];
-    if (Array.isArray(ord.items)) return ord.items;
-    if (ord.items && Array.isArray(ord.items.cart)) return ord.items.cart;
-    if (Array.isArray(ord.cart)) return ord.cart;
-    return [];
-  };
-
-  // Automatically trigger native browser print on mount (At most ONCE per payload)
+  // Automatically trigger native browser print on mount (Hook MUST run before early return!)
   useEffect(() => {
     if (!printPayload) return;
 
@@ -67,6 +39,34 @@ export default function ThermalPrintPortal({ printPayload, onClose }) {
       window.removeEventListener('afterprint', handleAfterPrint);
     };
   }, [printPayload?.timestamp]);
+
+  if (!printPayload) return null;
+
+  const { type, order, data, storeProfile = {}, receiptConfig = {} } = printPayload;
+  const storeName = storeProfile.storeName || '龍城麵線';
+  const savedPaperWidth = typeof localStorage !== 'undefined' ? (localStorage.getItem('pos_paper_width') || receiptConfig?.paperWidth || '58mm') : (receiptConfig?.paperWidth || '58mm');
+  const is58mm = (savedPaperWidth === '58mm');
+  
+  // 58mm: 41mm width with 1mm padding prevents right clipping on all thermal printers; 80mm: 68mm width
+  const printWidth = is58mm ? '41mm' : '68mm';
+  
+  // Enlarged bold typography for clear readability
+  const baseFontSize = is58mm ? '12px' : '15px';
+  const titleFontSize = is58mm ? '17px' : '22px';
+  const subFontSize = is58mm ? '11px' : '14px';
+  const badgeFontSize = is58mm ? '16px' : '20px';
+  const itemFontSize = is58mm ? '13px' : '16px';
+  const specFontSize = is58mm ? '11px' : '13px';
+  const qtyFontSize = is58mm ? '17px' : '22px';
+
+  // Helper to extract cart items safely
+  const getCartItems = (ord) => {
+    if (!ord) return [];
+    if (Array.isArray(ord.items)) return ord.items;
+    if (ord.items && Array.isArray(ord.items.cart)) return ord.items.cart;
+    if (Array.isArray(ord.cart)) return ord.cart;
+    return [];
+  };
 
   // Build the receipt content
   let printableContent = null;
