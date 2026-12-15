@@ -86,6 +86,11 @@ export const formatSupabaseOrder = (dbOrder) => {
     cartItems = itemsData.cart;
   } else if (itemsData && Array.isArray(itemsData.items)) {
     cartItems = itemsData.items;
+  } else if (itemsData && typeof itemsData === 'object') {
+    const numKeys = Object.keys(itemsData).filter(k => /^\d+$/.test(k)).sort((a, b) => Number(a) - Number(b));
+    if (numKeys.length > 0) {
+      cartItems = numKeys.map(k => itemsData[k]).filter(v => v && typeof v === 'object' && v.name);
+    }
   }
 
   return {

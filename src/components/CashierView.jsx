@@ -711,9 +711,12 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
       if (orderDate && orderDate !== todayStr) return false;
       if (o.type === 'test' || o.is_test === true || o.isTest === true || o.items?.is_test === true || String(o.serialNum || o.order_number || '').startsWith('TEST-') || String(o.serialNum || o.order_number || '').startsWith('TEST')) return false;
       if (o.status === 'cancelled') return false;
-      let itemsData = o.items;
+      let itemsData = o.rawItemsObj || o.items;
       if (typeof itemsData === 'string') {
         try { itemsData = JSON.parse(itemsData); } catch (e) { itemsData = {}; }
+      }
+      if (Array.isArray(itemsData)) {
+        return !o.is_printed && !o.isPrinted;
       }
       return !itemsData || !itemsData.is_printed;
     });
@@ -733,20 +736,32 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
     setIsReprinting(true);
     try {
       for (let i = 0; i < unprintedOrdersList.length; i++) {
-        const rawOrder = unprintedOrdersList[i];
-        const mappedOrder = formatSupabaseOrder(rawOrder);
-        if (mappedOrder) {
-          printReceipt(mappedOrder);
-        }
+        const orderObj = unprintedOrdersList[i];
+        // orders 狀態已是格式化後的訂單物件，直接列印即可；寫回雲端必須使用原始 rawItemsObj，嚴禁對陣列做展開 (...array)！
+        printReceipt(orderObj);
 
-        // 標記雲端為已列印
+        // 標記雲端為已列印（保留完整 rawItemsObj 結構，絕不展開陣列覆蓋 cart）
         try {
-          let itemsData = rawOrder.items;
-          if (typeof itemsData === 'string') {
-            try { itemsData = JSON.parse(itemsData); } catch (e) { itemsData = {}; }
+          let baseItemsObj = orderObj.rawItemsObj;
+          if (typeof baseItemsObj === 'string') {
+            try { baseItemsObj = JSON.parse(baseItemsObj); } catch (e) { baseItemsObj = null; }
           }
-          const updatedItems = { ...(itemsData || {}), is_printed: true };
-          await supabase.from('orders').update({ items: updatedItems }).eq('id', rawOrder.id);
+          let updatedItems;
+          if (baseItemsObj && typeof baseItemsObj === 'object' && !Array.isArray(baseItemsObj)) {
+            updatedItems = { ...baseItemsObj, is_printed: true };
+          } else {
+            const cartArr = Array.isArray(orderObj.items) ? orderObj.items : (Array.isArray(baseItemsObj) ? baseItemsObj : []);
+            updatedItems = {
+              cart: cartArr,
+              source: orderObj.source || 'pos',
+              customerName: orderObj.customerName || '',
+              paymentMethod: orderObj.paymentMethod || 'cash',
+              storeCode: storeCode || 'dragon',
+              store_code: storeCode || 'dragon',
+              is_printed: true
+            };
+          }
+          await supabase.from('orders').update({ items: updatedItems }).eq('id', orderObj.id);
         } catch (e) {
           console.warn("更新補印狀態失敗:", e);
         }
