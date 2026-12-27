@@ -343,35 +343,29 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
   }, []);
 
   useEffect(() => {
-    if (storeOpenStatus !== null && !hasPromptedDailyOpenRef.current) {
+    if (!hasPromptedDailyOpenRef.current) {
       hasPromptedDailyOpenRef.current = true;
       const todayStr = getTodayLocalDate();
-      const isOpen = Boolean(storeOpenStatus && storeOpenStatus.is_open && storeOpenStatus.open_date === todayStr);
-
-      // Check auto-open eligibility
-      const nowTaipei = new Date();
-      const taipeiDateStr = nowTaipei.toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
-      const taipeiTimeStr = nowTaipei.toLocaleTimeString('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit' });
-      const taipeiDay = new Date(nowTaipei.toLocaleString('en-US', { timeZone: 'Asia/Taipei' })).getDay();
-      const isClosedToday = Boolean(storeOpenStatus && (storeOpenStatus.is_open === false) && (storeOpenStatus.close_date === taipeiDateStr || storeOpenStatus.closed_at?.startsWith(taipeiDateStr)));
-
-      const isAutoOpenEligible = Boolean(
-        autoOpenConfig?.enabled !== false &&
-        (autoOpenConfig?.daysOfWeek || [0, 2, 3, 4, 5, 6]).includes(taipeiDay) &&
-        taipeiTimeStr >= (autoOpenConfig?.openTime || '07:00') &&
-        !isClosedToday
+      const isOpen = Boolean(storeOpenStatus && (storeOpenStatus.is_open === true || storeOpenStatus.isOpen === true) && storeOpenStatus.open_date === todayStr);
+      const isClosedToday = Boolean(
+        storeOpenStatus &&
+        (storeOpenStatus.is_open === false || storeOpenStatus.isOpen === false) &&
+        (storeOpenStatus.close_date === todayStr || storeOpenStatus.closed_at?.startsWith(todayStr))
       );
+
+      // 只要啟用自動開店且今日尚未手動關帳，登入開啟 POS 即自動開店（不因提早於 07:00 前到店或競態載入而失效）
+      const isAutoOpenEligible = Boolean(autoOpenConfig?.enabled !== false && !isClosedToday);
 
       if (!isOpen) {
         if (isAutoOpenEligible) {
-          // Perform automatic open without showing modal!
           const newStatus = {
             is_open: true,
             open_date: todayStr,
             opened_at: new Date().toISOString(),
-            opened_by: '系統定時自動開店 (07:00)'
+            opened_by: 'POS 開啟自動開店'
           };
           setStoreOpenStatus(newStatus);
+          setShowDailyOpenPromptModal(false);
           try { localStorage.setItem(`${storeCode}_store_open_status`, JSON.stringify(newStatus)); } catch (e) {}
 
           // Unlock today from closedDates if present
@@ -380,18 +374,22 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
             setClosedDates(updatedClosed);
             try { localStorage.setItem(`${storeCode}_restaurant_closed_dates`, JSON.stringify(updatedClosed)); } catch (e) {}
             const closedKey = prefixNameForStore('SYSTEM_SETTING_CLOSED_DATES', storeCode);
-            supabase.from('menu_items').update({ description: JSON.stringify(updatedClosed) }).eq('name', closedKey).then(() => {});
+            supabase.from('menu_items').select('id').eq('name', closedKey).then(({ data: clExist }) => {
+              if (clExist && clExist.length > 0) {
+                supabase.from('menu_items').update({ description: JSON.stringify(updatedClosed) }).eq('id', clExist[0].id).then(() => {});
+              }
+            });
           }
 
           const openStatusKey = prefixNameForStore('SYSTEM_SETTING_STORE_OPEN_STATUS', storeCode);
           supabase.from('menu_items').select('id, description').eq('name', openStatusKey).then(({ data: exist }) => {
             if (exist && exist.length > 0) {
-              supabase.from('menu_items').update({ description: JSON.stringify(newStatus) }).eq('name', openStatusKey).then(() => {});
+              supabase.from('menu_items').update({ description: JSON.stringify(newStatus) }).eq('id', exist[0].id).then(() => {});
             } else {
               supabase.from('menu_items').insert([{ name: openStatusKey, price: 0, category: 'settings', description: JSON.stringify(newStatus) }]).then(() => {});
             }
           });
-        } else {
+        } else if (!isClosedToday) {
           setShowDailyOpenPromptModal(true);
         }
       }
@@ -1286,8 +1284,18 @@ export default function CashierView({ storeCode: propStoreCode, cashierName, ses
         if (openStatusItem && openStatusItem.description) {
           try {
             const parsedStatus = JSON.parse(openStatusItem.description);
-            setStoreOpenStatus(parsedStatus);
-            try { localStorage.setItem(`${storeCode}_store_open_status`, JSON.stringify(parsedStatus)); } catch (e) {}
+            const todayStr = getTodayLocalDate();
+            setStoreOpenStatus(prev => {
+              const alreadyOpenToday = Boolean(prev && (prev.is_open === true || prev.isOpen === true) && prev.open_date === todayStr);
+              const cloudOpenToday = Boolean(parsedStatus && (parsedStatus.is_open === true || parsedStatus.isOpen === true) && parsedStatus.open_date === todayStr);
+              const cloudClosedToday = Boolean(parsedStatus && (parsedStatus.is_open === false || parsedStatus.isOpen === false) && (parsedStatus.close_date === todayStr || parsedStatus.closed_at?.startsWith(todayStr)));
+              // 防止剛開啟 POS 自動開店時，被同步載入中的「昨日已關帳」舊資料覆寫回未開店
+              if (alreadyOpenToday && !cloudOpenToday && !cloudClosedToday) {
+                return prev;
+              }
+              try { localStorage.setItem(`${storeCode}_store_open_status`, JSON.stringify(parsedStatus)); } catch (e) {}
+              return parsedStatus;
+            });
           } catch (e) {}
         }
 
